@@ -62,16 +62,16 @@ See [SECURITY.md](SECURITY.md) for reporting and operational guidance.
 - macOS for the included Keychain helper; Linux can use an MCP-process
   environment variable
 
-The server may work on Windows when `bws` is installed and
-`BWS_ACCESS_TOKEN` is provided, but the helper scripts are currently tested for
-macOS and Linux shells only.
+On Windows, install `bws.exe` and supply `BWS_ACCESS_TOKEN` privately to
+the MCP process. A launcher can set `BWS_BIN` to the full path of the installed
+CLI. The bundled shell helpers are for macOS and Linux.
 
 ## Install
 
 Clone the repository into the conventional personal plugin source location:
 
 ```bash
-git clone https://github.com/ceweldy/bitwarden-agent-vault-mcp.git \
+git clone https://github.com/merodahero/bitwarden-agent-vault-mcp.git \
   "$HOME/plugins/bitwarden-agent-vault"
 cd "$HOME/plugins/bitwarden-agent-vault"
 npm ci
@@ -174,6 +174,21 @@ To opt into command execution, use a private configuration such as:
 
 Avoid allowlisting shells, general-purpose interpreters, download tools, or
 network clients. They defeat the purpose of an executable allowlist.
+
+### Checking command permissions
+
+Call `status` with `verify_remote: false` to check local settings. The
+`commandExecutionEnabled` flag requires explicit opt-in and at least one
+usable entry. `usableExecutableCount` counts distinct resolved paths.
+`allowlistIssues` identifies invalid entries by zero-based index and reason
+without exposing their paths. Missing entries are skipped independently.
+Remove obsolete entries so a future file at that path cannot become trusted.
+
+Pass the full path to `run_with_secrets`. The server never searches `PATH`
+for an approved command. Windows requires a local drive path to an `.exe`
+file. A missing file, a relative path and a program outside the allowlist
+produce separate errors. Fixing the list takes effect on the next call.
+Vault authentication and execution permissions are checked independently.
 
 ## MCP tools
 

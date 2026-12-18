@@ -1,12 +1,12 @@
 {
   "name": "bitwarden-agent-vault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Persistent Bitwarden Secrets Manager access for Codex through a local MCP server and credential workflow skill.",
   "author": {
     "name": "Connor Weldy"
   },
-  "homepage": "https://github.com/ceweldy/bitwarden-agent-vault-mcp",
-  "repository": "https://github.com/ceweldy/bitwarden-agent-vault-mcp",
+  "homepage": "https://github.com/merodahero/bitwarden-agent-vault-mcp",
+  "repository": "https://github.com/merodahero/bitwarden-agent-vault-mcp",
   "license": "MIT",
   "keywords": [
     "bitwarden",

@@ -2,7 +2,17 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## 0.2.1
+
+### Fixed
+
+- A missing or unusable allowlist entry no longer prevents other approved
+  commands from running. Status reports unique usable entries and indexed
+  diagnostics. Invalid or empty lists grant no permissions.
+- On Windows, accept UTF-8 configuration with a byte order mark, require
+  fully qualified local executable paths, preserve SystemRoot for child
+  programs and hide subprocess windows.
+- Run the fake CLI tests on Windows without enabling a shell.
 
 ### Changed
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -27,7 +27,12 @@ test("Bitwarden MCP exposes credential tools and redacts runtime output", async 
   }));
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [path.join(root, "mcp", "server.mjs")],
+    args: [
+      ...(process.platform === "win32"
+        ? ["--import", pathToFileURL(path.join(here, "windows-fixture.mjs")).href]
+        : []),
+      path.join(root, "mcp", "server.mjs"),
+    ],
     env: {
       ...process.env,
       BWS_BIN: path.join(here, "fake-bws.mjs"),
@@ -35,7 +40,7 @@ test("Bitwarden MCP exposes credential tools and redacts runtime output", async 
       BITWARDEN_AGENT_CONFIG: configPath,
     },
   });
-  const client = new Client({ name: "bitwarden-agent-vault-test", version: "0.2.0" });
+  const client = new Client({ name: "bitwarden-agent-vault-test", version: "0.2.1" });
 
   try {
     await client.connect(transport);
@@ -50,6 +55,8 @@ test("Bitwarden MCP exposes credential tools and redacts runtime output", async 
     assert.equal(status.projectCount, 1);
     assert.equal(status.plaintextRevealEnabled, true);
     assert.equal(status.commandExecutionEnabled, true);
+    assert.equal(status.usableExecutableCount, 1);
+    assert.deepEqual(status.allowlistIssues, []);
 
     const privateMarker = "PRIVATE_CONFIG_MARKER_7f3a";
     writeFileSync(configPath, `{"malformed": "${privateMarker}`);
@@ -96,6 +103,23 @@ test("Bitwarden MCP exposes credential tools and redacts runtime output", async 
     assert.equal(createdWithEmptyNote.action, "created");
     assert.equal(createdWithEmptyNote.secret.note, "");
 
+    const stalePath = path.join(testDirectory, "PRIVATE-missing.exe");
+    const policy = {
+      defaultProjectId: "project-1",
+      allowCommandExecution: true,
+      allowedExecutables: [stalePath, executable, "relative-file", null],
+    };
+    writeFileSync(configPath, "\uFEFF" + JSON.stringify(policy));
+    const localStatus = async () => parseText(await client.callTool({
+      name: "status", arguments: { verify_remote: false },
+    }));
+    const mixed = await localStatus();
+    assert.equal(mixed.commandExecutionEnabled, true);
+    assert.equal(mixed.usableExecutableCount, 1);
+    assert.deepEqual(mixed.allowlistIssues.map((issue) => issue.index), [0, 2, 3]);
+    assert.equal(mixed.allowlistIssues[0].reason, "file not found");
+    assert.ok(!JSON.stringify(mixed).includes("PRIVATE-missing"));
+
     const run = parseText(await client.callTool({
       name: "run_with_secrets",
       arguments: {
@@ -109,6 +133,24 @@ test("Bitwarden MCP exposes credential tools and redacts runtime output", async 
     assert.equal(run.stdout.includes("unit-test-token"), false);
     assert.match(run.stdout, /secret=\[REDACTED\]/);
     assert.match(run.stdout, /token=missing/);
+
+    const expectDenied = async (program, pattern) => {
+      const result = await client.callTool({
+        name: "run_with_secrets",
+        arguments: { secret_keys: ["TEST_API_KEY"], executable: program, args: ["--version"] },
+      });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, pattern);
+      assert.doesNotMatch(result.content[0].text, /PRIVATE-missing|unit-test-(secret|token)/);
+    };
+    await expectDenied(path.basename(executable), /absolute path required/);
+    await expectDenied(stalePath, /file not found/);
+    writeFileSync(configPath, JSON.stringify({ ...policy, allowedExecutables: [stalePath] }));
+    const unusable = await localStatus();
+    assert.equal(unusable.ready, true);
+    assert.equal(unusable.commandExecutionEnabled, false);
+    assert.equal(unusable.usableExecutableCount, 0);
+    await expectDenied(executable, /No usable executables/);
 
     writeFileSync(configPath, JSON.stringify({
       defaultProjectId: "project-1",

@@ -1,6 +1,6 @@
 {
   "name": "bitwarden-agent-vault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Local Bitwarden Secrets Manager MCP server for Codex.",
@@ -8,12 +8,12 @@
   "author": "Connor Weldy",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ceweldy/bitwarden-agent-vault-mcp.git"
+    "url": "git+https://github.com/merodahero/bitwarden-agent-vault-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/ceweldy/bitwarden-agent-vault-mcp/issues"
+    "url": "https://github.com/merodahero/bitwarden-agent-vault-mcp/issues"
   },
-  "homepage": "https://github.com/ceweldy/bitwarden-agent-vault-mcp#readme",
+  "homepage": "https://github.com/merodahero/bitwarden-agent-vault-mcp#readme",
   "engines": {
     "node": ">=20"
   },

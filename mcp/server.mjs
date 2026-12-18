@@ -1,26 +1,28 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { inspectAllowlist, resolveAllowedExecutable } from "./executables.mjs";
 
 const SERVER_NAME = "bitwarden-agent-vault";
-const SERVER_VERSION = "0.2.0";
+const SERVER_VERSION = "0.2.1";
 const KEYCHAIN_SERVICE = process.env.BITWARDEN_AGENT_KEYCHAIN_SERVICE || "codex-bitwarden-agent-vault";
 const KEYCHAIN_ACCOUNT = process.env.BITWARDEN_AGENT_KEYCHAIN_ACCOUNT || process.env.USER || "codex";
 const CONFIG_PATH = process.env.BITWARDEN_AGENT_CONFIG || path.join(homedir(), ".config", "bitwarden-agent-vault", "config.json");
 const OUTPUT_LIMIT = 2 * 1024 * 1024;
 const SECRET_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SAFE_ENV_KEYS = ["HOME", "LANG", "LC_ALL", "PATH", "SHELL", "TMPDIR", "USER"];
+if (process.platform === "win32") SAFE_ENV_KEYS.push("SystemRoot");
 const CONFIG_READ_ERROR =
   "Unable to read the private Bitwarden Agent Vault MCP config. Check that it is valid JSON and readable, then retry.";
 
 function loadConfig() {
   try {
-    const value = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    const value = JSON.parse(readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
     return value && typeof value === "object" ? value : {};
   } catch (error) {
     if (error?.code === "ENOENT") return {};
@@ -36,35 +38,6 @@ function findBws() {
     "/usr/local/bin/bws",
   ].filter(Boolean);
   return candidates.find((candidate) => existsSync(candidate)) || "bws";
-}
-
-function existingRealpath(candidate, label) {
-  if (typeof candidate !== "string" || !path.isAbsolute(candidate)) {
-    throw new Error(`${label} must be an absolute path.`);
-  }
-  try {
-    return realpathSync(candidate);
-  } catch {
-    throw new Error(`${label} does not exist: ${candidate}`);
-  }
-}
-
-function resolveAllowedExecutable(executable) {
-  const config = loadConfig();
-  if (config.allowCommandExecution !== true) {
-    throw new Error("Command execution is disabled. Set allowCommandExecution to true in the private config to opt in.");
-  }
-  if (!Array.isArray(config.allowedExecutables) || config.allowedExecutables.length === 0) {
-    throw new Error("Command execution requires at least one absolute path in allowedExecutables.");
-  }
-  const resolvedExecutable = existingRealpath(executable, "executable");
-  const allowed = config.allowedExecutables.map((candidate, index) =>
-    existingRealpath(candidate, `allowedExecutables[${index}]`),
-  );
-  if (!allowed.includes(resolvedExecutable)) {
-    throw new Error(`Executable is not allowlisted: ${executable}`);
-  }
-  return resolvedExecutable;
 }
 
 function selectSecretsForEnvironment(secrets, requestedKeys) {
@@ -107,6 +80,7 @@ function spawnCaptured(command, args, { env = process.env, cwd, timeoutMs = 60_0
       env,
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      windowsHide: true,
     });
     const stdout = [];
     const stderr = [];
@@ -259,7 +233,7 @@ server.registerTool(
   "status",
   {
     title: "Check Bitwarden Agent Vault MCP",
-    description: "Check local CLI installation, machine-token availability, and optional live Bitwarden access without exposing credentials.",
+    description: "Check Bitwarden access and executable allowlist health. Entry issues identify zero-based indexes without disclosing private paths.",
     inputSchema: { verify_remote: z.boolean().default(true) },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -267,15 +241,15 @@ server.registerTool(
     try {
       await keychainToken();
       const config = loadConfig();
+      const { files, issues } = inspectAllowlist(config);
       const result = {
         ready: true,
         bws: findBws(),
         credentialSource: process.env.BWS_ACCESS_TOKEN?.trim() ? "environment" : "macOS Keychain",
         plaintextRevealEnabled: config.allowPlaintextReveal === true,
-        commandExecutionEnabled:
-          config.allowCommandExecution === true &&
-          Array.isArray(config.allowedExecutables) &&
-          config.allowedExecutables.length > 0,
+        commandExecutionEnabled: files.size > 0,
+        usableExecutableCount: files.size,
+        allowlistIssues: issues,
         remoteVerified: false,
       };
       if (verify_remote) {
@@ -404,7 +378,7 @@ server.registerTool(
   "run_with_secrets",
   {
     title: "Run a trusted command with Bitwarden secrets",
-    description: "Run one privately allowlisted executable with only the selected project secrets injected as environment variables. Command execution is disabled by default. Exact secret values are redacted from returned output.",
+    description: "Run one approved executable by absolute path (local drive and .exe on Windows). Only selected secrets are injected. A denied command does not indicate a vault login failure. Check status for allowlist issues. Exact secret values are redacted from returned output.",
     inputSchema: {
       project_id: z.string().optional(),
       secret_keys: z.array(z.string()).min(1).max(50),
@@ -417,11 +391,15 @@ server.registerTool(
   },
   async ({ project_id, secret_keys, executable, args, working_directory, timeout_seconds }) => {
     try {
-      const resolvedExecutable = resolveAllowedExecutable(executable);
+      const resolvedExecutable = resolveAllowedExecutable(loadConfig(), executable);
       const resolvedProjectId = await resolveProjectId(project_id);
       const secrets = await listSecretsRaw(resolvedProjectId);
       const selectedSecrets = selectSecretsForEnvironment(secrets, secret_keys);
       const secretValues = selectedSecrets.map((secret) => secret.value).filter(Boolean);
+      // Access may have been revoked while the CLI was fetching secrets.
+      if (resolveAllowedExecutable(loadConfig(), executable) !== resolvedExecutable) {
+        throw new Error("Executable changed during secret retrieval. No command ran.");
+      }
       const result = await spawnCaptured(resolvedExecutable, args, {
         cwd: working_directory,
         timeoutMs: timeout_seconds * 1000,
